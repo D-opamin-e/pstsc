@@ -22,6 +22,7 @@
 #include <freerdp/rail.h>
 #include <freerdp/scancode.h>
 #include <freerdp/window.h>
+#include <freerdp/session.h>
 #include <winpr/input.h>
 #include <winpr/string.h>
 #include <winpr/synch.h>
@@ -695,6 +696,17 @@ static BOOL on_pre_connect(freerdp* instance)
 	return TRUE;
 }
 
+static BOOL on_save_session_info(rdpContext* context, UINT32 type, const void* data)
+{
+	(void)data;
+	PstscClient* client = client_from(context);
+	/* The extended type only carries reconnect cookies and logon errors, not a finished logon. */
+	if (client && (type == INFO_TYPE_LOGON || type == INFO_TYPE_LOGON_LONG ||
+	               type == INFO_TYPE_LOGON_PLAIN_NOTIFY))
+		notify_state(client, PSTSC_STATE_LOGGED_ON, 0, NULL);
+	return TRUE;
+}
+
 static BOOL on_post_connect(freerdp* instance)
 {
 	if (!gdi_init(instance, PIXEL_FORMAT_BGRX32))
@@ -704,6 +716,7 @@ static BOOL on_post_connect(freerdp* instance)
 	update->BeginPaint = on_begin_paint;
 	update->EndPaint = on_end_paint;
 	update->DesktopResize = on_desktop_resize;
+	update->SaveSessionInfo = on_save_session_info;
 	return TRUE;
 }
 
@@ -1102,6 +1115,17 @@ void pstsc_windows_key(PstscClient* client)
 	if (!input)
 		return;
 	(void)freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_LWIN);
+	(void)freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_LWIN);
+}
+
+void pstsc_windows_shortcut(PstscClient* client, uint16_t macKeyCode)
+{
+	rdpInput* input = connected_input(client);
+	if (!input)
+		return;
+	(void)freerdp_input_send_keyboard_event_ex(input, TRUE, FALSE, RDP_SCANCODE_LWIN);
+	pstsc_key(client, macKeyCode, true);
+	pstsc_key(client, macKeyCode, false);
 	(void)freerdp_input_send_keyboard_event_ex(input, FALSE, FALSE, RDP_SCANCODE_LWIN);
 }
 

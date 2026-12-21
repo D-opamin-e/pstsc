@@ -47,6 +47,8 @@ struct RemoteWindowInfo {
 
 protocol RDPSessionDelegate: AnyObject {
     func sessionDidConnect(_ session: RDPSession)
+    /// The account finished signing in on the remote PC (into a new or an existing session).
+    func sessionDidLogOn(_ session: RDPSession)
     /// RemoteApp mode: programs can be launched from now on.
     func sessionDidBecomeReady(_ session: RDPSession)
     /// Another user is signed in on the remote PC (Windows Pro allows only one); the remote screen
@@ -347,6 +349,26 @@ final class RDPSession {
 
     func pressWindowsKey() { pstsc_windows_key(client) }
 
+    /// Desktop mode: signs the remote session out by running "logoff" from the Run box. Windows are
+    /// minimized first so that the text can't land in an open document if the box doesn't appear.
+    func signOutFromDesktop() {
+        pstsc_windows_shortcut(client, 46) // Win+M
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.client != nil else { return }
+            pstsc_windows_shortcut(self.client, 15) // Win+R
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+                guard let self, self.client != nil else { return }
+                // Unicode input: not affected by the remote keyboard layout or Korean/Japanese IME.
+                for unit in "logoff".utf16 {
+                    pstsc_unicode_key(self.client, unit, true)
+                    pstsc_unicode_key(self.client, unit, false)
+                }
+                self.key(36, down: true) // Return
+                self.key(36, down: false)
+            }
+        }
+    }
+
     // MARK: RemoteApp control
 
     func activate(windowId: UInt32) { pstsc_activate_window(client, windowId, true) }
@@ -456,6 +478,8 @@ final class RDPSession {
         switch state {
         case PSTSC_STATE_CONNECTED:
             delegate?.sessionDidConnect(self)
+        case PSTSC_STATE_LOGGED_ON:
+            delegate?.sessionDidLogOn(self)
         case PSTSC_STATE_READY:
             delegate?.sessionDidBecomeReady(self)
         case PSTSC_STATE_OTHER_USER_SIGNED_IN:

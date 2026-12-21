@@ -21,6 +21,8 @@ typedef enum
 	/* Windows Pro allows one signed-in user: another user is signed in on the remote PC and is
 	 * being asked there whether to let us take over. Logon fails after about 30 s if nobody answers. */
 	PSTSC_STATE_OTHER_USER_SIGNED_IN = 5,
+	/* The account is signed in on the remote PC (a new or an existing session). */
+	PSTSC_STATE_LOGGED_ON = 6,
 } PstscState;
 
 /* Merged state of one RemoteApp window. Coordinates are remote desktop pixels. */
@@ -143,6 +145,8 @@ void pstsc_unicode_key(PstscClient* client, uint16_t codeUnit, bool down);
 void pstsc_hangul_key(PstscClient* client, bool down);
 /* Presses and releases the Windows key (opens the remote Start menu). */
 void pstsc_windows_key(PstscClient* client);
+/* Windows key + another key (macOS virtual key code), e.g. Win+R. */
+void pstsc_windows_shortcut(PstscClient* client, uint16_t macKeyCode);
 
 void pstsc_activate_window(PstscClient* client, uint32_t windowId, bool active);
 /* command: SC_MINIMIZE 0xF020, SC_MAXIMIZE 0xF030, SC_CLOSE 0xF060, SC_RESTORE 0xF120 */

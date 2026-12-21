@@ -156,9 +156,19 @@ private enum Translations {
         "기존 세션 로그아웃 후 연결": ("Sign Out Session and Connect", "既存セッションをサインアウトして接続"),
         "원격 PC의 기존 세션을 로그아웃할까요?": (
             "Sign out the existing session on the remote PC?", "リモート PC の既存セッションをサインアウトしますか?"),
-        "원격 PC의 기존 세션을 화면에 띄웁니다. 저장할 것을 저장한 뒤 시작 → 로그아웃을 누르면 앱 창 모드로 다시 연결합니다. 로그아웃하면 그 세션의 프로그램은 모두 닫힙니다.": (
-            "Pstsc shows the existing session on the remote PC. Save your work and choose Start → Sign out; Pstsc then reconnects in app mode. Signing out closes every program in that session.",
-            "リモート PC の既存セッションを表示します。保存してからスタート → サインアウトを選ぶと、アプリウィンドウモードで再接続します。サインアウトするとそのセッションのプログラムはすべて閉じます。"),
+        "Pstsc가 기존 세션을 로그아웃하고 앱 창 모드로 다시 연결합니다. 그 세션의 프로그램은 모두 닫히고 저장하지 않은 작업은 사라질 수 있습니다.": (
+            "Pstsc signs out the existing session and reconnects in app mode. Every program in that session closes, and unsaved work may be lost.",
+            "Pstsc が既存セッションをサインアウトし、アプリウィンドウモードで再接続します。そのセッションのプログラムはすべて閉じ、保存していない作業は失われることがあります。"),
+        "이 PC는 다음부터 묻지 않고 자동으로 로그아웃": (
+            "Always sign out automatically on this PC without asking", "この PC では次回から確認せずに自動でサインアウト"),
+        "기존 세션을 로그아웃하는 중…": ("Signing out the existing session…", "既存セッションをサインアウトしています…"),
+        "연결할 때 기존 원격 세션 자동 로그아웃": (
+            "Sign Out Existing Remote Session When Connecting", "接続時に既存のリモートセッションを自動でサインアウト"),
+        "연결할 때 기존 원격 세션을 자동으로 로그아웃할까요?": (
+            "Sign out the existing remote session automatically when connecting?", "接続時に既存のリモートセッションを自動でサインアウトしますか?"),
+        "원격 PC에 같은 계정의 세션이 남아 있어 앱 창으로 연결하지 못한 것 같습니다. 기존 세션을 로그아웃하고 연결하세요. 처음 쓰는 PC라면 enable-remoteapp.reg 적용 후 재시작하세요.": (
+            "The same account probably still has a session on the remote PC, so app windows can't connect. Sign out that session and connect. On a PC you haven't used with Pstsc before, apply enable-remoteapp.reg and restart it.",
+            "リモート PC に同じアカウントのセッションが残っているため、アプリウィンドウで接続できないようです。既存セッションをサインアウトして接続してください。初めて使う PC では enable-remoteapp.reg を適用して再起動してください。"),
         "계속": ("Continue", "続行"),
         "기존 세션을 로그아웃하지 못했습니다. 원격 PC에서 직접 로그아웃한 뒤 다시 연결하세요.": (
             "Couldn't sign out the existing session. Sign out on the remote PC yourself, then connect again.",

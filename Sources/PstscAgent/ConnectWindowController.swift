@@ -13,7 +13,8 @@ final class ConnectWindowController: NSWindowController {
     /// Retry the last connection in desktop mode (takes over an in-use session).
     var onConnectDesktop: (() -> Void)?
     /// Sign out the account's existing session on the remote PC, then connect in app mode.
-    var onSignOutAndConnect: (() -> Void)?
+    /// always: do it without asking from now on.
+    var onSignOutAndConnect: ((_ always: Bool) -> Void)?
 
     private let hostField = NSTextField()
     private let userField = NSTextField()
@@ -149,13 +150,15 @@ final class ConnectWindowController: NSWindowController {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = L("원격 PC의 기존 세션을 로그아웃할까요?")
-        alert.informativeText = L("원격 PC의 기존 세션을 화면에 띄웁니다. 저장할 것을 저장한 뒤 시작 → 로그아웃을 누르면 앱 창 모드로 다시 연결합니다. 로그아웃하면 그 세션의 프로그램은 모두 닫힙니다.")
+        alert.informativeText = L("Pstsc가 기존 세션을 로그아웃하고 앱 창 모드로 다시 연결합니다. 그 세션의 프로그램은 모두 닫히고 저장하지 않은 작업은 사라질 수 있습니다.")
         alert.addButton(withTitle: L("계속"))
         alert.addButton(withTitle: L("취소"))
+        alert.showsSuppressionButton = true
+        alert.suppressionButton?.title = L("이 PC는 다음부터 묻지 않고 자동으로 로그아웃")
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            self.setBusy(true, status: L("데스크톱 모드로 연결 중…"))
-            self.onSignOutAndConnect?()
+            self.setBusy(true, status: L("기존 세션을 로그아웃하는 중…"))
+            self.onSignOutAndConnect?(alert.suppressionButton?.state == .on)
         }
     }
 

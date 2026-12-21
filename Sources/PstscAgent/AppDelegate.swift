@@ -31,6 +31,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
     private var launchRetries = 0
     /// Connected in desktop mode only to sign the existing session out, then reconnect in app mode.
     private var signingOutForApps = false
+    /// The sign-out command still has to be sent; false once it was, or once the user takes over.
+    private var signOutAutomatically = false
+    private var signOutFallback: DispatchWorkItem?
+    /// A leftover session may be signed out once per attempt the user started (app launch or
+    /// Connect). Never on background reconnects: someone may be working at the remote PC by then.
+    private var mayResolveConflict = false
     /// When this connection became ready; a logoff soon after still counts as a failed start.
     private var readyAt = Date.distantPast
     private var reconnectAttempts = 0
@@ -55,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
     private var shareHomeItem: NSMenuItem?
     private var loginItemItem: NSMenuItem?
     private var autoConnectItem: NSMenuItem?
+    private var autoSignOutItem: NSMenuItem?
     private let launchers = LauncherController()
 
     private enum Pref {
@@ -71,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
             self.rememberOnSuccess = remember
             self.hasBeenReady = false
             self.earlyLogoffs = 0
+            self.mayResolveConflict = true
             if !remember {
                 CredentialStore.forget(host: credentials.host, user: credentials.username)
             }
@@ -81,10 +89,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
             guard let self, self.credentials != nil else { return }
             self.connect(mode: .desktop)
         }
-        connectWindow.onSignOutAndConnect = { [weak self] in
-            guard let self, self.credentials != nil else { return }
-            self.signingOutForApps = true
-            self.connect(mode: .desktop)
+        connectWindow.onSignOutAndConnect = { [weak self] always in
+            guard let self, let credentials = self.credentials else { return }
+            if always {
+                CredentialStore.setAutoSignOut(true, host: credentials.host, user: credentials.username)
+                self.updateToggleItems()
+            }
+            self.signOutExistingSession()
         }
         catalog.onChange = { [weak self] in
             guard let self else { return }
@@ -136,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
             credentials = saved
             // These worked before: if the network is not up yet (e.g. right after Mac login), keep retrying.
             hasBeenReady = true
+            mayResolveConflict = true
             connect(mode: .apps)
         } else {
             connectWindow.showWindow(nil)
@@ -353,15 +365,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
 
     // MARK: Connection
 
-    private func connect(mode newMode: Mode, resuming: Bool = false) {
+    /// Takes over the account's existing session in desktop mode, signs it out and comes back in app mode.
+    private func signOutExistingSession() {
+        stopReconnecting()
+        earlyLogoffs = 0
+        mayResolveConflict = false
+        FileHandle.standardError.write(Data("[pstsc] signing out the existing remote session\n".utf8))
+        connect(mode: .desktop, signingOut: true)
+    }
+
+    /// The automatic sign-out didn't go through (e.g. a program is blocking it): show the remote
+    /// screen and let the user finish.
+    private func handOverSignOut() {
+        guard signingOutForApps, session != nil else { return }
+        signOutAutomatically = false
+        signOutFallback?.cancel()
+        connectWindow.setBusy(true, status: L("원격 화면에서 저장할 것을 저장한 뒤 시작 → 로그아웃을 누르세요. 로그아웃되면 앱 창 모드로 자동 연결합니다."))
+        desktopWindow?.present()
+    }
+
+    private func connect(mode newMode: Mode, resuming: Bool = false, signingOut: Bool = false) {
         guard let credentials, let screen = NSScreen.screens.first else { return }
         tearDownSession()
         // Switch the Start menu to this PC: show its cached apps (or none), never the last PC's.
         // A reconnect keeps the loading percent; a new attempt starts it over.
         catalog.beginConnection(host: credentials.host, resetProgress: !resuming)
         self.resumingConnection = resuming
-        // Leaving desktop mode for apps (e.g. closing the desktop window) ends a pending sign-out.
-        if newMode == .apps { signingOutForApps = false }
+        // Any other connection (e.g. closing the desktop window) ends a pending sign-out.
+        signingOutForApps = signingOut
+        signOutAutomatically = signingOut
         mode = newMode
         ready = false
         launchRetries = 0
@@ -424,6 +456,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
         }
 
         startConnectProgress()
+        if signingOut {
+            stopConnectProgress()
+            connectWindow.setBusy(true, status: L("기존 세션을 로그아웃하는 중…"))
+        }
         updateModeMenuTitle()
         if !session.connect(options) {
             tearDownSession()
@@ -459,6 +495,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
 
     private func tearDownSession() {
         stopConnectProgress()
+        signOutFallback?.cancel()
+        signOutFallback = nil
         let old = session
         session = nil
         old?.delegate = nil
@@ -495,10 +533,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
     func sessionDidConnect(_ session: RDPSession) {
         guard session === self.session else { return }
         if mode == .desktop && signingOutForApps {
-            // Show the taken-over session so the user can save their work and sign out
-            // (Start > Sign out). The logoff is detected in didDisconnect, which reconnects in app mode.
-            connectWindow.setBusy(true, status: L("원격 화면에서 저장할 것을 저장한 뒤 시작 → 로그아웃을 누르세요. 로그아웃되면 앱 창 모드로 자동 연결합니다."))
-            desktopWindow?.present()
+            // sessionDidLogOn signs the session out; didDisconnect sees the logoff and reconnects in
+            // app mode. If that takes too long, the user finishes it on the remote screen.
+            guard signOutAutomatically else { return }
+            let fallback = DispatchWorkItem { [weak self] in self?.handOverSignOut() }
+            signOutFallback = fallback
+            DispatchQueue.main.asyncAfter(deadline: .now() + 30, execute: fallback)
         } else if mode == .desktop {
             connectWindow.setBusy(false, status: L("연결됨"))
             connectWindow.window?.orderOut(nil)
@@ -508,8 +548,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
         }
     }
 
+    func sessionDidLogOn(_ session: RDPSession) {
+        guard session === self.session, mode == .desktop, signingOutForApps, signOutAutomatically else { return }
+        // Can be reported more than once per connection; type the command only once.
+        signOutAutomatically = false
+        // Give the unlocked desktop a moment to accept keyboard shortcuts.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { [weak self, weak session] in
+            guard let self, let session, session === self.session, self.signingOutForApps else { return }
+            session.signOutFromDesktop()
+        }
+    }
+
     func sessionFoundOtherUserSignedIn(_ session: RDPSession) {
         guard session === self.session else { return }
+        // Someone else's session: never type into that prompt, the user decides on the remote screen.
+        if signingOutForApps { handOverSignOut() }
         // In desktop mode the remote console shows the "take over this session?" prompt and the
         // connection proceeds once answered, so let it continue.
         guard mode == .apps else { return }
@@ -526,6 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
         guard session === self.session else { return }
         ready = true
         hasBeenReady = true
+        mayResolveConflict = false
         readyAt = Date()
         stopReconnecting()
         if rememberOnSuccess, let credentials {
@@ -578,6 +632,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
         // RemoteApp (enable-remoteapp.reg not applied, or applied without a restart); stop looping.
         let earlyLogoff = !ready || Date().timeIntervalSince(readyAt) < 60
         if reason == .loggedOff && mode == .apps && !userEndedRemoteSession {
+            // Logged off before the first program could start: almost always the account's own
+            // desktop session (e.g. left behind by mstsc), which RemoteApp can't attach to.
+            if !ready, mayResolveConflict, let credentials {
+                if CredentialStore.autoSignOut(host: credentials.host, user: credentials.username) {
+                    signOutExistingSession()
+                } else {
+                    mayResolveConflict = false
+                    stopReconnecting()
+                    connectWindow.offerDesktopMode(status: L("원격 PC에 같은 계정의 세션이 남아 있어 앱 창으로 연결하지 못한 것 같습니다. 기존 세션을 로그아웃하고 연결하세요. 처음 쓰는 PC라면 enable-remoteapp.reg 적용 후 재시작하세요."))
+                    connectWindow.showWindow(nil)
+                    NSApp.activate()
+                }
+                return
+            }
             earlyLogoffs = earlyLogoff ? earlyLogoffs + 1 : 0
             if earlyLogoffs >= 3 {
                 earlyLogoffs = 0
@@ -718,6 +786,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
                                         action: #selector(toggleShareHome), keyEquivalent: "")
         autoConnectItem = appMenu.addItem(withTitle: L("실행하면 자동 연결 (키체인에 저장)"),
                                           action: #selector(toggleAutoConnect), keyEquivalent: "")
+        autoSignOutItem = appMenu.addItem(withTitle: L("연결할 때 기존 원격 세션 자동 로그아웃"),
+                                          action: #selector(toggleAutoSignOut), keyEquivalent: "")
         loginItemItem = appMenu.addItem(withTitle: L("로그인 시 Pstsc 열기"), action: #selector(toggleLoginItem), keyEquivalent: "")
         appMenu.addItem(withTitle: L("Launchpad 앱 폴더 열기"), action: #selector(openLaunchersFolder), keyEquivalent: "")
         appMenu.addItem(withTitle: L("원격 PC 리소스 사용량…"), action: #selector(showRemoteResources), keyEquivalent: "")
@@ -750,6 +820,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
     private func updateToggleItems() {
         shareHomeItem?.state = UserDefaults.standard.bool(forKey: Pref.shareHome) ? .on : .off
         autoConnectItem?.state = UserDefaults.standard.bool(forKey: "autoConnect") ? .on : .off
+        let account = currentAccount
+        autoSignOutItem?.state = CredentialStore.autoSignOut(host: account.host, user: account.user) ? .on : .off
         loginItemItem?.state = LoginItem.isEnabled ? .on : .off
     }
 
@@ -772,6 +844,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, RDPSessionDelegate, NS
         } else {
             showConnectWindow()
         }
+        updateToggleItems()
+    }
+
+    /// The PC and account in use, or the last ones used.
+    private var currentAccount: (host: String, user: String) {
+        if let credentials { return (credentials.host, credentials.username) }
+        let defaults = UserDefaults.standard
+        return (defaults.string(forKey: "host") ?? "", defaults.string(forKey: "username") ?? "")
+    }
+
+    @objc private func toggleAutoSignOut() {
+        let account = currentAccount
+        guard !account.host.isEmpty, !account.user.isEmpty else { return }
+        let on = !CredentialStore.autoSignOut(host: account.host, user: account.user)
+        if on {
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = L("연결할 때 기존 원격 세션을 자동으로 로그아웃할까요?")
+            alert.informativeText = L("Pstsc가 기존 세션을 로그아웃하고 앱 창 모드로 다시 연결합니다. 그 세션의 프로그램은 모두 닫히고 저장하지 않은 작업은 사라질 수 있습니다.")
+            alert.addButton(withTitle: L("계속"))
+            alert.addButton(withTitle: L("취소"))
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+        }
+        CredentialStore.setAutoSignOut(on, host: account.host, user: account.user)
         updateToggleItems()
     }
 

@@ -43,6 +43,21 @@ enum CredentialStore {
         UserDefaults.standard.set(false, forKey: Key.autoConnect)
     }
 
+    /// Accounts whose leftover remote session may be signed out without asking. Kept per PC and
+    /// account, since signing out closes the programs in that session.
+    private static let autoSignOutKey = "autoSignOutAccounts"
+
+    static func autoSignOut(host: String, user: String) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: autoSignOutKey) ?? []).contains(account(host, user))
+    }
+
+    static func setAutoSignOut(_ on: Bool, host: String, user: String) {
+        var accounts = UserDefaults.standard.stringArray(forKey: autoSignOutKey) ?? []
+        accounts.removeAll { $0 == account(host, user) }
+        if on { accounts.append(account(host, user)) }
+        UserDefaults.standard.set(accounts, forKey: autoSignOutKey)
+    }
+
     private static func password(host: String, user: String) -> String? {
         let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
                                     kSecAttrService as String: service,
